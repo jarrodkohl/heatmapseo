@@ -6,7 +6,7 @@
  * without a session cookie are sent to /sign-in (pages) or refused (API) here,
  * and every route checks the session itself. Open without one: share links (an
  * unguessable token, read-only), the sign-in and sign-up screens, /api/auth/*,
- * and /mcp, which takes a workspace API key or an OAuth token instead. See lib/server/gate.ts.
+ * and /mcp, which takes a workspace API key instead. See lib/server/gate.ts.
  * /robots.txt is answered here for every host, and every page says noindex.
  *
  * SITE_PASSWORD is optional: set it (`wrangler secret put SITE_PASSWORD`) to put
@@ -16,11 +16,11 @@
 import { default as handler } from "./.open-next/worker.js";
 import { gate, PORTAL_HOST_HEADER, portalAppHosts, portalHostRequest, robotsTxt } from "./lib/server/gate";
 import { runEmails, type LifecycleEnv } from "./lib/server/lifecycle";
-import { purgeOAuth } from "./lib/server/oauth";
 import { runScheduler, type SchedulerEnv } from "./lib/server/scheduler";
 
 interface Env {
   SITE_PASSWORD?: string;
+  ALLOWED_EMAILS?: string;
   BETTER_AUTH_URL?: string;
   CF_SAAS_ZONE_ID?: string;
   [key: string]: unknown;
@@ -50,6 +50,15 @@ export default {
       request = new Request(request, { headers });
     }
 
+    // Invite-only sign-up: only ALLOWED_EMAILS may create an account.
+    if (request.method === "POST" && new URL(request.url).pathname === "/api/auth/sign-up/email" && typeof env.ALLOWED_EMAILS === "string" && env.ALLOWED_EMAILS.trim()) {
+      const allowed = env.ALLOWED_EMAILS.split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+      let email = "";
+      try { email = String((await request.clone().json() as { email?: unknown }).email ?? "").toLowerCase(); } catch {}
+      if (!allowed.includes(email)) {
+        return Response.json({ message: "Sign-up is invite-only." }, { status: 403 });
+      }
+    }
     const door = gate(request, typeof env.SITE_PASSWORD === "string" ? env.SITE_PASSWORD : "");
     if (door instanceof Response) return door;
 
@@ -95,8 +104,6 @@ export default {
     } catch (e) {
       console.error("[scheduler]", e);
     }
-    // Once an hour: expired OAuth tokens, and apps that registered and never connected.
-    if (new Date().getUTCMinutes() < 2 && env.DB) await purgeOAuth(env.DB as never).catch((e) => console.error("[oauth]", e));
     // Lifecycle and weekly emails, every 10 minutes (lib/server/lifecycle.ts).
     if (new Date().getUTCMinutes() % 10 < 2 && env.DB) {
       try {
