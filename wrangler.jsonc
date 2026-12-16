@@ -21,6 +21,7 @@
 		"crons": ["*/2 * * * *"]
 	},
 	"workers_dev": true,
+	"observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": true } },
 	"routes": [{ "pattern": "app.rankogre.com", "custom_domain": true }],
 	"vars": {
 		"BETTER_AUTH_URL": "https://app.rankogre.com",
